@@ -144,6 +144,7 @@ button:focus-visible { outline: 2px solid #b9eaff; outline-offset: 3px; }
 }
 #hand-cursor::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: #f2fcff; }
 #hand-cursor.locked { border-color: #ffd69c; box-shadow: 0 0 12px #ffc46a; }
+#hand-cursor.paused { opacity: .62; }
 
 .camera-preview {
   --camera-ratio: 4 / 3;

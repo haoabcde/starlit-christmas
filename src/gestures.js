@@ -13,7 +13,9 @@ const tuning = {
   pointerMinHz: 3.4,
   pointerSpeedGain: 16,
   pointerMarginX: .14,
-  pointerMarginY: .15,
+  pointerTop: .15,
+  pointerBottom: 2/3,
+  pointerPauseMs: 120,
   twoHandGap: .16,
   zoomToSingleHandMs: 165,
   zoomMinHz: 4.2,
@@ -79,8 +81,9 @@ function handPose(points, aspect) {
 }
 
 function pointerPosition(index) {
-  const normalize = (coordinate, margin) => clamp((coordinate-margin)/(1-2*margin),.015,.985);
-  return { x: normalize(1-index.x,tuning.pointerMarginX), y: normalize(index.y,tuning.pointerMarginY) };
+  const normalize = (coordinate, min, max) => clamp((coordinate-min)/(max-min),.015,.985);
+  const { pointerMarginX, pointerTop, pointerBottom } = tuning;
+  return { x:normalize(1-index.x,pointerMarginX,1-pointerMarginX), y:normalize(index.y,pointerTop,pointerBottom) };
 }
 
 export class GestureController {
@@ -96,6 +99,7 @@ export class GestureController {
     this.resetZoom();
     this.lastTwoHandsTime = null;
     this.lastObservationTime = null;
+    this.pausedPointer = null;
   }
 
   resetSingleHand() {
@@ -123,6 +127,14 @@ export class GestureController {
     this.target = index === null || !this.cursor ? null : { index, time, cursor: this.cursor };
   }
 
+  holdPointer(time) {
+    if (this.pausedPointer === null) return null;
+    const remainingMs = this.pausedPointer.until-time;
+    if (remainingMs > 0) return { mode:'pointPaused', cursor:this.pausedPointer.cursor, remainingMs };
+    this.pausedPointer = null;
+    return null;
+  }
+
   update(hands, time, aspect = 4/3) {
     if (this.lastObservationTime !== null && time-this.lastObservationTime > tuning.trackingGapMs) this.reset();
     this.lastObservationTime = time;
@@ -131,6 +143,7 @@ export class GestureController {
       const [left,right] = hands.slice(0,2).map(points => handPose(points,aspect));
       const gap = distance(left.palm,right.palm,aspect);
       this.resetSingleHand();
+      this.pausedPointer = null;
       this.lastTwoHandsTime = time;
       if (!left.spread || !right.spread || gap < tuning.twoHandGap) {
         this.resetZoom();
@@ -151,11 +164,18 @@ export class GestureController {
     }
     this.lastTwoHandsTime = null;
     if (hands.length === 0) {
+      const displayedPointer = this.pinchTarget?.cursor ?? this.cursor;
+      if (displayedPointer && this.pausedPointer === null) {
+        this.pausedPointer = { cursor:displayedPointer, until:time+tuning.pointerPauseMs };
+      }
       this.resetSingleHand();
-      return { mode: 'waiting' };
+      return this.holdPointer(time) ?? { mode:'waiting' };
     }
 
     const hand = handPose(hands[0],aspect);
+    const paused = this.holdPointer(time);
+    if (paused && (hand.pinch <= tuning.pinchOn || (!hand.pointer && !hand.spread))) return paused;
+    this.pausedPointer = null;
     if (hand.pinch >= tuning.pinchOff) {
       this.pinchStarted = null;
       this.pinchTarget = null;

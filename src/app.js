@@ -232,11 +232,13 @@ let handTracker = null;
 let priorHandMode = '';
 let turningByHand = false;
 let zoomingByHand = false;
+let cursorPauseTimer;
 
 const gestureStatus = {
   waiting: '等待手势',
   idle: '张掌旋转 · 伸指瞄准',
   point: '瞄准挂饰后捏合',
+  pointPaused: '准星暂停',
   pinch: '松开手指后可再次捏合',
   zoom: '拉开或靠拢双手',
   zoomPaused: '缩放已暂停',
@@ -287,6 +289,7 @@ function nearestNode(x,y,stickyIndex) {
 function handFrame(landmarks,time,aspect) {
   const observation = gesture.update(landmarks,time,aspect);
   const { mode } = observation;
+  clearTimeout(cursorPauseTimer);
   const enteringPoint = mode === 'point' && priorHandMode !== mode;
   priorHandMode = mode;
   const turning = Boolean(observation.turnRate) && !dialog.open;
@@ -309,14 +312,18 @@ function handFrame(landmarks,time,aspect) {
     const x = observation.cursor.x*innerWidth;
     const y = observation.cursor.y*innerHeight;
     cursor.hidden = false;
-    let target = observation.chosen;
+    let target = observation.chosen ?? null;
     if (mode === 'point') {
       target = nearestNode(x,y,highlighted);
       gesture.aim(target,time);
     }
     highlight(target);
     cursor.classList.toggle('locked',target !== null);
+    cursor.classList.toggle('paused',mode === 'pointPaused');
     cursor.style.transform = 'translate3d(' + Math.round(x-8) + 'px,' + Math.round(y-8) + 'px,0)';
+    if (mode === 'pointPaused') {
+      cursorPauseTimer = setTimeout(() => { cursor.hidden = true; },observation.remainingMs);
+    }
   } else {
     cursor.hidden = true;
     highlight(null);
@@ -327,6 +334,7 @@ function handFrame(landmarks,time,aspect) {
 function stopCamera() {
   stopWatching?.();
   stopWatching = null;
+  clearTimeout(cursorPauseTimer);
   const activeStream = stream;
   stream = null;
   activeStream?.getTracks().forEach(track => track.stop());
