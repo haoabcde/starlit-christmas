@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createEnvironment } from './environment.js';
+import { createStarflight } from './starflight.js';
 
 const TAU = Math.PI * 2;
 const TREE_HEIGHT = 7.40;
@@ -19,6 +20,22 @@ export const ORNAMENTS = [
   { y: 1.13, angle: .71, color: '#ef7f9a', glow: [1, .29, .48], title: '圣诞灯火', asset: 'lights' },
   { y: 3.17, angle: 4.38, color: '#b5d6ff', glow: [.62, .77, 1], title: '雪夜里的一棵树', asset: 'snowfield' },
 ];
+
+const photoDestinations = [
+  [.66,.28,-.38],[-.62,.24,.36],[.37,-.54,.40],
+  [-.77,-.33,.32],[.82,-.27,-.43],[-.34,.57,.38],
+];
+const bellDestinations = [
+  [.31,.56,-.33],[-.48,.07,.36],[.57,.01,-.42],[-.21,-.47,.40],[-.65,-.61,-.31],
+];
+const ribbonFlights = [
+  { height:.24,x:-.82,y:-.14,arc:.41,delay:.13,color:[.62,.78,1],size:10,glow:.72 },
+  { height:.51,x:.82,y:.48,arc:-.43,delay:.09,color:[.72,.81,1],size:11,glow:.76 },
+  { height:.75,x:-.46,y:.72,arc:.52,delay:.16,color:[.68,.85,1],size:9,glow:.61 },
+];
+const starDestination = {
+  x:.53,y:.65,arc:-.52,delay:.10,color:[.69,.83,1],size:30,glow:1.10,
+};
 
 function randomSource(seed) {
   return () => {
@@ -114,12 +131,13 @@ void main() {
       vec2 arc = vec2(-aField.y, aField.x) * wave * (.14 + .15*aField.z);
       gl_Position.xy = mix(gl_Position.xy,(destination+arc)*gl_Position.w,flow);
 
-      float bright = pow(aSeed,7.);
+      float bright = pow(aSeed,3.4);
+      float foreground = smoothstep(.941,.996,aSeed);
       float flare = smoothstep(.996,.9999,aSeed);
-      float radius = .88 + bright*2.5 + flare*6.6;
-      vec3 starColor = mix(vec3(.40,.61,1.),vec3(.96,.97,1.),aField.z);
-      starColor = mix(starColor,vec3(1.,.82,.70),smoothstep(.72,.98,aField.z)*.54);
-      float power = .041 + .29*pow(aSeed,15.) + flare*.63;
+      float radius = .97 + bright*2.28 + foreground*.47 + flare*6.1;
+      vec3 starColor = mix(vec3(.48,.66,1.),vec3(.95,.92,1.),aField.z);
+      starColor = mix(starColor,vec3(1.,.84,.71),smoothstep(.78,.98,aField.z)*.48);
+      float power = .075 + .26*pow(aSeed,5.8) + foreground*.15 + flare*.57;
       gl_PointSize = mix(gl_PointSize,max(1.,radius*uPixel),flow) + .7*wave*(.72+bright);
       vColor = mix(vColor,starColor,flow);
       vAlpha = mix(vAlpha,power*(.66 + glitter*.45),flow) + .23*wave*pow(aSeed,4.);
@@ -167,8 +185,10 @@ function attachStarPositions(geometry) {
   const rng = randomSource(7172026);
   for (let i = 0; i < count; i++) {
     const x = (rng()-.5)*2.26;
-    const y = rng() < .28
-      ? -.34*x+.10*Math.sin(x*3.7)+(rng()+rng()-1)*.50
+    const skyX = (x+1)*.5;
+    const band = .53-.44*(skyX-.5)+.032*Math.sin(skyX*10.);
+    const y = rng() < .47
+      ? 1-2*band+(rng()+rng()+rng()-1.5)*.65
       : (rng()-.5)*2.26;
     positions.set([x,y,rng()],i*3);
   }
@@ -345,7 +365,7 @@ function addBells(tree) {
   const material = new THREE.LineBasicMaterial({ color: 0xf6bd73, transparent: true, opacity: .56, blending: THREE.AdditiveBlending, depthWrite: false });
   for (const [y, theta] of [[5.88,.93],[5.26,2.48],[4.64,.30],[3.74,1.12],[2.70,2.83]]) {
     const radius = radiusAt(y/TREE_HEIGHT)*1.01;
-    const bell = new THREE.LineSegments(geometry, material);
+    const bell = new THREE.LineSegments(geometry, material.clone());
     bell.position.set(Math.cos(theta)*radius,y,Math.sin(theta)*radius);
     bell.rotation.z = Math.sin(theta)*.14;
     bells.add(bell);
@@ -410,6 +430,19 @@ export function createScene(container, onFrame) {
     const radius = radiusAt(y / TREE_HEIGHT) * .99;
     return new THREE.Vector3(Math.cos(angle)*radius,y,Math.sin(angle)*radius);
   });
+  const bellHomes = bells.children.map(bell => ({ position:bell.position.clone(), tilt:bell.rotation.z }));
+  const routes = [
+    ...photoDestinations.map(([x,y,arc],index) => ({
+      x,y,arc,delay:.018+index*.013,color:ORNAMENTS[index].glow,size:12.5,glow:.91,
+    })),
+    ...bellDestinations.map(([x,y,arc],index) => ({
+      x,y,arc,delay:.067+index*.017,color:[1,.69,.38],size:10.5,glow:.80,
+    })),
+    ...ribbonFlights,
+    starDestination,
+  ];
+  const starflight = createStarflight(scene,pixelRatio,routes);
+  const flightOrigin = new THREE.Vector3();
 
   const burst = addPoints(pointGeometry(125, (i, rng) => {
     const elevation = rng() * 2 - 1;
@@ -452,8 +485,58 @@ export function createScene(container, onFrame) {
     return {
       x: (projection.x + 1) * width / 2,
       y: (1 - projection.y) * height / 2,
-      visible: intro > .985 && spread < .11 && front && Math.abs(projection.x) < .98 && Math.abs(projection.y) < .95,
+      visible: intro > .985 && spread < .077 && front && Math.abs(projection.x) < .98 && Math.abs(projection.y) < .95,
     };
+  }
+
+  function followFlight(object,flight) {
+    object.position.copy(flight.position).unproject(camera);
+    tree.worldToLocal(object.position);
+  }
+
+  function animateDecorations(time,finish) {
+    starflight.start(spread,time);
+    bells.visible = intro > .92;
+    for (const [index,bell] of bells.children.entries()) {
+      const home = bellHomes[index];
+      bell.position.copy(home.position);
+      bell.rotation.set(0,0,home.tilt);
+      bell.scale.setScalar(1);
+      bell.material.opacity = .56;
+      if (spread > 0) {
+        flightOrigin.copy(home.position).applyMatrix4(tree.matrixWorld).project(camera);
+        const flight = starflight.draw(nodes.length+index,flightOrigin,spread);
+        followFlight(bell,flight);
+        bell.rotation.y = flight.progress * (index%2 ? -2.5 : 2.5);
+        bell.rotation.z += Math.sin(flight.progress*Math.PI)*.7;
+        bell.scale.setScalar(1-.69*flight.progress);
+        bell.material.opacity *= 1-smoothstep(flight.progress,.57,.94);
+      }
+      bell.visible = bell.material.opacity > .003;
+    }
+
+    star.scale.setScalar(.58+.42*finish);
+    let starOpacity = 1;
+    if (spread > 0) {
+      for (const [index,node] of nodes.entries()) {
+        flightOrigin.copy(node).applyMatrix4(tree.matrixWorld).project(camera);
+        starflight.draw(index,flightOrigin,spread);
+      }
+      for (const [index,route] of ribbonFlights.entries()) {
+        flightOrigin.copy(spiralAt(route.height)).applyMatrix4(tree.matrixWorld).project(camera);
+        starflight.draw(nodes.length+bells.children.length+index,flightOrigin,spread);
+      }
+      flightOrigin.copy(star.position).applyMatrix4(tree.matrixWorld).project(camera);
+      const flight = starflight.draw(routes.length-1,flightOrigin,spread);
+      followFlight(star,flight);
+      star.rotation.z += Math.sin(flight.progress*Math.PI)*.56;
+      star.scale.multiplyScalar(1-.66*flight.progress);
+      starOpacity = 1-smoothstep(flight.progress,.36,.98);
+    }
+    star.visible = starOpacity > .003;
+    facets.material.opacity = starOpacity;
+    flare.material.uniforms.uOpacity.value = starOpacity;
+    starflight.finish();
   }
 
   function frame(timestamp) {
@@ -507,7 +590,6 @@ export function createScene(container, onFrame) {
     reflection.visible = spread < .52;
     highlights.visible = spread < .63;
     iceRings.visible = snow.visible = spread < .995;
-    bells.visible = intro > .92 && spread < .22;
 
     const finish = clamp((intro-.82)/.18,0,1);
     star.position.copy(spiralAt(growth));
@@ -515,13 +597,11 @@ export function createScene(container, onFrame) {
     star.position.x *= 1-finish;
     star.position.z *= 1-finish;
     star.rotation.y = -renderedAngle;
+    star.rotation.z = 0;
     facets.rotation.y = Math.sin(time*.58)*.23;
     facets.rotation.z = Math.sin(time*.33)*.049;
-    star.scale.setScalar(.58+.42*finish);
-    const starOpacity = 1-smoothstep(spread,.13,.65);
-    star.visible = starOpacity > 0;
-    facets.material.opacity = starOpacity;
-    flare.material.uniforms.uOpacity.value = starOpacity;
+    flare.material.uniforms.uTime.value = time;
+    animateDecorations(reduced ? 0 : time,finish);
 
     const burstTime = (timestamp-burstStarted)/760;
     burst.visible = burstTime >= 0 && burstTime < 1;

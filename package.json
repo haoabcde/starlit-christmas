@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "check": "node --check server.mjs && node --check src/app.js && node --check src/scene.js && node --check src/environment.js && node --check src/gestures.js"
+    "check": "node --check server.mjs && node --check src/app.js && node --check src/scene.js && node --check src/environment.js && node --check src/gestures.js && node --check src/starflight.js"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-0.10.32.tgz",

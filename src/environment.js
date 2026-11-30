@@ -72,6 +72,28 @@ float stars(vec2 p, float time) {
   return (exp(-d*d*260.)*.87 + exp(-d*d*36.)*.13)*light*(.73+.27*sin(time*1.1+chance*744.));
 }
 
+vec3 galaxy(vec2 p, float time) {
+  float band = .53-.44*(p.x-.5)+.032*sin(p.x*10.);
+  vec2 scale = vec2(p.x*max(1.,uAspect),p.y)*8.6;
+  scale.x -= time*.021;
+  vec2 turbulence = vec2(noise(scale*.71),noise(scale*.79+4.5))-.5;
+  vec2 warped = scale+turbulence*2.2;
+  mat2 twist = mat2(.82,-.57,.57,.82);
+  vec2 second = twist*warped*2.24+7.;
+  vec2 third = twist*second*2.38+3.7;
+  float cloud = .48*noise(warped)+.30*noise(second)
+              + .15*noise(third)+.07*noise(twist*third*2.26);
+  float center = band+turbulence.y*.073;
+  float haze = ribbon(p.y,center,.22);
+  float spine = ribbon(p.y,center+.018,.086);
+  float rift = ribbon(p.y,center+.025*sin(p.x*18.)-.007,.018) * (.32+.53*noise(warped+18.));
+  float density = haze*(.20+.72*cloud*cloud) + spine*(pow(cloud,1.6)*.94);
+  density *= 1.-rift*.63;
+  vec3 tint = mix(vec3(.15,.28,.56),vec3(.34,.17,.43),smoothstep(.27,.93,p.x));
+  vec3 silver = vec3(.16,.23,.39)*spine*pow(cloud,3.)*.67;
+  return tint*density*.78 + silver;
+}
+
 void main() {
   vec2 p = vec2(vUv.x, 1.-vUv.y);
   float x = p.x, y = p.y, time = uTime;
@@ -91,10 +113,7 @@ void main() {
   ice += vec3(.042,.077,.103)*ribbon(y,.694,.014)*.40;
   vec3 color = mix(sky,ice,smoothstep(.675,.690,y));
   if (uSpread > .001) {
-    float cloudShape = noise(p*vec2(9.,12.)+vec2(time*.015,0.));
-    float trail = ribbon(y,.48-(x-.5)*.34+.035*sin(x*9.),.19);
-    vec3 cloud = mix(vec3(.06,.10,.24),vec3(.14,.074,.22),x);
-    vec3 space = highSky*vec3(.74,.76,.89) + cloud*trail*(.32+.52*cloudShape);
+    vec3 space = highSky*vec3(.74,.79,.92) + galaxy(p,time);
     color = mix(color,space,uSpread);
   }
   float vignette = 1.0-.32*pow(length((p-.50)*vec2(1.32,.94)),1.65);
