@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { extname, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
+import { buildGiftTemplate } from './gift-template.mjs';
 
 const root = fileURLToPath(new URL('.',import.meta.url));
 const port = Number(process.env.CHRISTMAS_PORT || 4188);
@@ -42,6 +43,21 @@ const server = createServer(async (request,response) => {
   }
   if (pathname === '/healthz') {
     response.writeHead(200, { 'Content-Type':'text/plain' }).end(appId);
+    return;
+  }
+  if (pathname === '/gift-template.html') {
+    try {
+      const html = await buildGiftTemplate(root);
+      response.writeHead(200,{
+        'Content-Type':'text/html; charset=utf-8',
+        'Content-Length':Buffer.byteLength(html),
+        'Cache-Control':'no-cache',
+      });
+      response.end(request.method === 'HEAD' ? undefined : html);
+    } catch (error) {
+      console.error(error);
+      response.writeHead(500).end('Gift template could not be built');
+    }
     return;
   }
   const allowedRoot = paths.find(prefix => pathname.startsWith(prefix));

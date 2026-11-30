@@ -118,5 +118,10 @@ export function createStarflight(scene,pixelRatio,routes) {
       if (!trails.visible) return;
       position.needsUpdate = size.needsUpdate = strength.needsUpdate = true;
     },
+    dispose() {
+      scene.remove(trails);
+      geometry.dispose();
+      material.dispose();
+    },
   };
 }

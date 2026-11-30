@@ -1,5 +1,6 @@
 import { createScene, ORNAMENTS } from './scene.js';
 import { createHandTracker, GestureController, steeringCenterWidth } from './gestures.js';
+import { createGiftEditor } from './gift-editor.js';
 
 const byId = id => document.getElementById(id);
 const stage = byId('scene');
@@ -14,12 +15,17 @@ const tracking = byId('tracking-status');
 const help = byId('help');
 const dialog = byId('photo-dialog');
 const photo = byId('featured-photo');
-const input = byId('photo-input');
 const replaceInput = byId('replacement-input');
 const replaceButton = byId('replace-photo');
+const previewExit = byId('preview-exit');
 const message = byId('message');
 const defaultHelp = help.innerHTML;
+const coarsePointer = matchMedia('(pointer: coarse)').matches;
+const touchHelp = '拖动旋转 <span>·</span> 双指缩放 <span>·</span> 点击挂饰';
 const cameraHelp = '张掌偏向一侧转树 <span>·</span> 回中停转 <span>·</span> 指尖瞄准 <span>·</span> 捏合开合 <span>·</span> 双手缩放';
+const giftConfig = byId('gift-config');
+const portable = Boolean(giftConfig);
+document.body.classList.toggle('gift-view',portable);
 preview.style.setProperty('--steering-width', (steeringCenterWidth * 100) + '%');
 video.addEventListener('resize', () => {
   if (video.videoWidth && video.videoHeight) preview.style.setProperty('--camera-ratio', video.videoWidth / video.videoHeight);
@@ -31,22 +37,36 @@ let projected = [];
 let inStarfield = false;
 
 const photoAspects = [1200/1800, 1200/1680, 1200/800, 1200/1799, 1200/801, 1200/1799];
-const photos = ORNAMENTS.map((ornament,index) => ({
+const defaultPhotos = ORNAMENTS.map((ornament,index) => ({
+  id:'sample-'+index,
   title: ornament.title,
   url: '/assets/photos/' + ornament.asset + '.jpg',
   aspect: photoAspects[index],
 }));
-const buttons = ORNAMENTS.map(({ color }, index) => {
-  const button = document.createElement('button');
-  button.className = 'ornament';
-  button.type = 'button';
-  button.style.setProperty('--hue',color);
-  button.addEventListener('click',() => openPhoto(index));
-  button.hidden = true;
-  byId('ornaments').append(button);
-  updateOrnamentLabel(button,index);
-  return button;
-});
+let photos = portable
+  ? (JSON.parse(giftConfig.textContent)?.photos ?? []).map((photo,index)=>({...photo,id:'gift-'+index}))
+  : defaultPhotos;
+let buttons = [];
+let editor;
+
+function syncOrnaments() {
+  if (buttons.length !== photos.length) {
+    const container = byId('ornaments');
+    container.replaceChildren();
+    buttons = photos.map((_,index) => {
+      const button = document.createElement('button');
+      button.className = 'ornament';
+      button.type = 'button';
+      button.style.setProperty('--hue',ORNAMENTS[index%ORNAMENTS.length].color);
+      button.addEventListener('click',() => openPhoto(index));
+      button.hidden = true;
+      container.append(button);
+      return button;
+    });
+  }
+  buttons.forEach(updateOrnamentLabel);
+}
+syncOrnaments();
 
 function updateOrnamentLabel(button,index) {
   const label = '查看照片 ' + photos[index].title;
@@ -64,9 +84,10 @@ function highlight(index) {
 function updateHelp() {
   const cameraEnabled = cameraButton.getAttribute('aria-pressed') === 'true';
   if (inStarfield) {
-    help.textContent = cameraEnabled ? '双手靠拢或向下滚动 · 回到圣诞树' : '向下滚动或按 − · 回到圣诞树';
+    help.textContent = cameraEnabled ? '双手靠拢或向下滚动 · 回到圣诞树' :
+      coarsePointer ? '双指靠拢 · 回到圣诞树' : '向下滚动或按 − · 回到圣诞树';
   } else {
-    help.innerHTML = cameraEnabled ? cameraHelp : defaultHelp;
+    help.innerHTML = cameraEnabled ? cameraHelp : coarsePointer ? touchHelp : defaultHelp;
   }
 }
 
@@ -96,12 +117,12 @@ function announce(text, duration = 3900) {
 
 let scene;
 try {
-  scene = createScene(stage,drawNodes);
+  scene = createScene(stage,drawNodes,photos.length);
+  updateHelp();
 } catch (error) {
   console.error(error);
   announce('当前浏览器无法开启 WebGL。请在 Chrome 中开启图形加速后重试。',0);
   cameraButton.disabled = true;
-  byId('import-button').disabled = true;
 }
 
 function setDialogOrigin(index) {
@@ -135,8 +156,10 @@ function openPhoto(index) {
 
 function closePhoto() {
   if (!dialog.open || dialog.classList.contains('closing')) return;
-  setDialogOrigin(activeIndex);
-  scene.sparkle(activeIndex);
+  if (activeIndex !== null) {
+    setDialogOrigin(activeIndex);
+    scene.sparkle(activeIndex);
+  }
   dialog.classList.add('closing');
   const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 10 : 290;
   setTimeout(() => {
@@ -153,60 +176,81 @@ dialog.addEventListener('click',event => {
   if (event.target === dialog) closePhoto();
 });
 
-byId('import-button').addEventListener('click',() => input.click());
-replaceButton.addEventListener('click',() => replaceInput.click());
-async function setPhoto(index,file) {
-  const url = URL.createObjectURL(file);
-  const probe = new Image();
-  probe.src = url;
-  try {
-    await probe.decode();
-  } catch {
-    URL.revokeObjectURL(url);
-    return false;
-  }
-  const previous = photos[index].url;
-  photos[index] = { title: file.name.replace(/\.[^.]+$/,'').slice(0,70) || '我的照片', url, aspect: probe.naturalWidth/probe.naturalHeight };
-  updateOrnamentLabel(buttons[index],index);
-  if (dialog.open && activeIndex === index) renderPhoto(index);
-  if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
-  return true;
-}
-
-input.addEventListener('change',async () => {
-  const files = [...input.files].slice(0,photos.length);
-  input.value = '';
-  const results = await Promise.all(files.map((file,index) => setPhoto(index,file)));
-  const loaded = results.filter(Boolean).length;
-  if (files.length) announce(loaded ? ('已换上 ' + loaded + ' 张照片') : '图片打不开，请选择 JPG、PNG 或 WebP。');
-});
-
-replaceInput.addEventListener('change',async () => {
-  const [file] = replaceInput.files;
-  replaceInput.value = '';
-  if (file && activeIndex !== null) {
-    if (!await setPhoto(activeIndex,file)) {
+if (!portable) {
+  editor = createGiftEditor({
+    defaultPhotos,
+    onChange(next) {
+      const openedPhoto = photos[activeIndex]?.id;
+      highlight(null);
+      photos = next;
+      projected = [];
+      syncOrnaments();
+      scene?.setOrnamentCount(photos.length);
+      if (openedPhoto && dialog.open) {
+        const index = photos.findIndex(photo => photo.id === openedPhoto);
+        if (index < 0) {
+          activeIndex = null;
+          closePhoto();
+        } else {
+          activeIndex = index;
+          renderPhoto(index);
+        }
+      }
+    },
+    onOpen() {
+      cursor.hidden = true;
+      highlight(null);
+      gesture.reset();
+      scene?.steer(0);
+      scene?.freezeZoom();
+    },
+    onPreview() {
+      stopCamera();
+      document.body.classList.add('previewing');
+      previewExit.hidden = false;
+      scene?.replayIntro();
+    },
+  });
+  previewExit.addEventListener('click',() => {
+    document.body.classList.remove('previewing');
+    previewExit.hidden = true;
+    void editor.open();
+  });
+  replaceButton.addEventListener('click',() => replaceInput.click());
+  replaceInput.addEventListener('change',async () => {
+    const [file] = replaceInput.files;
+    replaceInput.value = '';
+    if (file && activeIndex !== null && !await editor.replace(photos[activeIndex].id,file)) {
       replaceButton.textContent = '图片打不开，重新选择';
       setTimeout(() => { replaceButton.textContent = '更换照片'; },3300);
     }
-  }
-});
+  });
+}
 
-let pointerDrag = null;
+const pointers = new Map();
+function pointerGap() {
+  const [a,b] = pointers.values();
+  return a && b ? Math.hypot(a.x-b.x,a.y-b.y) : 0;
+}
 stage.addEventListener('pointerdown',event => {
-  if (!scene || event.button !== 0 || !event.isPrimary) return;
-  pointerDrag = { id:event.pointerId, x:event.clientX };
+  if (!scene || event.button !== 0 || (event.pointerType !== 'touch' && !event.isPrimary)) return;
+  pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
   stage.setPointerCapture(event.pointerId);
 });
 stage.addEventListener('pointermove',event => {
-  if (pointerDrag?.id !== event.pointerId) return;
-  const dx = event.clientX-pointerDrag.x;
-  pointerDrag.x = event.clientX;
-  if (dx) scene.rotateBy(dx*.008);
+  const before = pointers.get(event.pointerId);
+  if (!before) return;
+  const previousGap = pointerGap();
+  pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  if (pointers.size > 1) {
+    if (previousGap > 12) scene.setZoom(scene.zoom*Math.max(.86,Math.min(1.17,pointerGap()/previousGap)),true);
+  } else if (event.clientX !== before.x) {
+    scene.rotateBy((event.clientX-before.x)*.008);
+  }
 });
-stage.addEventListener('lostpointercapture',() => { pointerDrag = null; });
+stage.addEventListener('lostpointercapture',event => pointers.delete(event.pointerId));
 experience.addEventListener('wheel',event => {
-  if (!scene || dialog.open) return;
+  if (!scene || dialog.open || editor?.dialog.open) return;
   event.preventDefault();
   let distance = event.deltaY;
   if (event.deltaMode === 1) distance *= 16;
@@ -214,7 +258,7 @@ experience.addEventListener('wheel',event => {
   scene.setZoom(scene.zoom * Math.exp(-Math.max(-165,Math.min(165,distance))*.0019));
 },{ passive:false });
 window.addEventListener('keydown',event => {
-  if (!scene || dialog.open || event.ctrlKey || event.metaKey || event.altKey || event.target.closest?.('input')) return;
+  if (!scene || dialog.open || editor?.dialog.open || event.ctrlKey || event.metaKey || event.altKey || event.target.closest?.('input')) return;
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault();
     scene.rotateBy(event.key === 'ArrowLeft' ? -.20 : .20);
@@ -229,6 +273,7 @@ const gesture = new GestureController();
 let stream = null;
 let stopWatching = null;
 let handTracker = null;
+let cameraRequest = 0;
 let priorHandMode = '';
 let turningByHand = false;
 let zoomingByHand = false;
@@ -287,6 +332,7 @@ function nearestNode(x,y,stickyIndex) {
 }
 
 function handFrame(landmarks,time,aspect) {
+  if (editor?.dialog.open) return;
   const observation = gesture.update(landmarks,time,aspect);
   const { mode } = observation;
   clearTimeout(cursorPauseTimer);
@@ -332,6 +378,7 @@ function handFrame(landmarks,time,aspect) {
 }
 
 function stopCamera() {
+  cameraRequest++;
   stopWatching?.();
   stopWatching = null;
   clearTimeout(cursorPauseTimer);
@@ -352,6 +399,7 @@ function stopCamera() {
   scene?.focus(dialog.open);
   cameraLabel.textContent = '开启摄像头';
   cameraButton.setAttribute('aria-pressed','false');
+  if (scene) cameraButton.disabled = false;
   updateHelp();
 }
 
@@ -360,18 +408,26 @@ async function startCamera() {
     announce('请用本地试玩链接在 Chrome 中开启摄像头。');
     return;
   }
+  const request = ++cameraRequest;
   cameraButton.disabled = true;
   cameraLabel.textContent = '正在开启…';
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    const newStream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user' },
       audio: false,
     });
+    if (request !== cameraRequest) {
+      newStream.getTracks().forEach(track=>track.stop());
+      return;
+    }
+    stream = newStream;
     video.srcObject = stream;
     await video.play();
+    if (request !== cameraRequest) return;
     preview.hidden = false;
     tracking.textContent = '正在加载手势识别';
     handTracker ??= await createHandTracker();
+    if (request !== cameraRequest) return;
     scene.focus(true);
     cameraLabel.textContent = '关闭摄像头';
     cameraButton.setAttribute('aria-pressed','true');
@@ -392,6 +448,7 @@ async function startCamera() {
       announce('手势识别中断，可以重新开启摄像头。');
     });
   } catch (error) {
+    if (request !== cameraRequest) return;
     stopCamera();
     if (error.name === 'NotAllowedError') announce('摄像头权限未开启。可以先用鼠标试玩。');
     else if (error.name === 'NotFoundError') announce('未找到摄像头。可以先用鼠标试玩。');
@@ -400,7 +457,7 @@ async function startCamera() {
       announce('摄像头或手势模型启动失败，可以重新开启或先用鼠标试玩。');
     }
   } finally {
-    cameraButton.disabled = false;
+    if (request === cameraRequest) cameraButton.disabled = false;
   }
 }
 

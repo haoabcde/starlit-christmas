@@ -374,7 +374,7 @@ function addBells(tree) {
   return bells;
 }
 
-export function createScene(container, onFrame) {
+export function createScene(container, onFrame, ornamentCount = ORNAMENTS.length) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.autoClear = false;
@@ -426,23 +426,41 @@ export function createScene(container, onFrame) {
   const flare = flareMesh();
   star.add(facets, flare);
   tree.add(star);
-  const nodes = ORNAMENTS.map(({ y, angle }) => {
-    const radius = radiusAt(y / TREE_HEIGHT) * .99;
-    return new THREE.Vector3(Math.cos(angle)*radius,y,Math.sin(angle)*radius);
-  });
   const bellHomes = bells.children.map(bell => ({ position:bell.position.clone(), tilt:bell.rotation.z }));
-  const routes = [
-    ...photoDestinations.map(([x,y,arc],index) => ({
-      x,y,arc,delay:.018+index*.013,color:ORNAMENTS[index].glow,size:12.5,glow:.91,
-    })),
+  const decorationRoutes = [
     ...bellDestinations.map(([x,y,arc],index) => ({
       x,y,arc,delay:.067+index*.017,color:[1,.69,.38],size:10.5,glow:.80,
     })),
     ...ribbonFlights,
     starDestination,
   ];
-  const starflight = createStarflight(scene,pixelRatio,routes);
   const flightOrigin = new THREE.Vector3();
+  let nodes = [];
+  let starflight;
+
+  function setOrnamentCount(count) {
+    if (starflight && count === nodes.length) return;
+    nodes = Array.from({ length:count },(_,index) => {
+      const preset = ORNAMENTS[index];
+      const angle = count <= ORNAMENTS.length ? preset.angle : .84+index*2.39996;
+      const y = count <= ORNAMENTS.length ? preset.y : 5.88-(index+.5)/count*4.85;
+      const radius = radiusAt(y/TREE_HEIGHT)*.99;
+      return new THREE.Vector3(Math.cos(angle)*radius,y,Math.sin(angle)*radius);
+    });
+    const photoRoutes = nodes.map((_,index) => {
+      const angle = index*2.39996;
+      const distance = Math.sqrt((index+.8)/count);
+      const [x,y,arc] = count <= ORNAMENTS.length ? photoDestinations[index] :
+        [Math.cos(angle)*distance*.9,Math.sin(angle)*distance*.74,index%2 ? -.37 : .37];
+      return {
+        x,y,arc,delay:.018+(index%8)*.013,color:ORNAMENTS[index%ORNAMENTS.length].glow,size:12.5,glow:.91,
+      };
+    });
+    starflight?.dispose();
+    starflight = createStarflight(scene,pixelRatio,[...photoRoutes,...decorationRoutes]);
+  }
+
+  setOrnamentCount(ornamentCount);
 
   const burst = addPoints(pointGeometry(125, (i, rng) => {
     const elevation = rng() * 2 - 1;
@@ -463,6 +481,7 @@ export function createScene(container, onFrame) {
   let rotated = false;
   let burstStarted = -100;
   let introSkipped = reduced;
+  let introStarted = start;
   let lastTime = start;
   let now = start;
   let intro = 0;
@@ -527,7 +546,7 @@ export function createScene(container, onFrame) {
         starflight.draw(nodes.length+bells.children.length+index,flightOrigin,spread);
       }
       flightOrigin.copy(star.position).applyMatrix4(tree.matrixWorld).project(camera);
-      const flight = starflight.draw(routes.length-1,flightOrigin,spread);
+      const flight = starflight.draw(nodes.length+decorationRoutes.length-1,flightOrigin,spread);
       followFlight(star,flight);
       star.rotation.z += Math.sin(flight.progress*Math.PI)*.56;
       star.scale.multiplyScalar(1-.66*flight.progress);
@@ -544,7 +563,7 @@ export function createScene(container, onFrame) {
     const time = (timestamp-start)/1000;
     const dt = Math.min((timestamp-lastTime)/1000,.050);
     lastTime = timestamp;
-    intro = introSkipped ? 1 : clamp(time/INTRO_SECONDS,0,1);
+    intro = introSkipped ? 1 : clamp((timestamp-introStarted)/1000/INTRO_SECONDS,0,1);
     const growth = intro*intro*(3-2*intro);
     if (!rotated && !gestureFocused && !reduced && intro >= 1) angle += dt*.107;
     if (handTurnRate && timestamp < handTurnValidUntil) {
@@ -623,6 +642,15 @@ export function createScene(container, onFrame) {
 
   return {
     get zoom() { return zoom; },
+    setOrnamentCount,
+    replayIntro() {
+      zoom = renderedZoom = 1;
+      angle = renderedAngle = spread = 0;
+      handTurnRate = 0;
+      rotated = gestureFocused = false;
+      introSkipped = reduced;
+      introStarted = performance.now();
+    },
     setZoom(value,fromHand = false) {
       zoom = clamp(value,.76,MAX_ZOOM);
       zoomResponse = fromHand ? 34 : 12;
@@ -653,7 +681,7 @@ export function createScene(container, onFrame) {
     },
     sparkle(index) {
       burst.position.copy(nodes[index]).applyMatrix4(tree.matrixWorld);
-      const { glow } = ORNAMENTS[index];
+      const { glow } = ORNAMENTS[index%ORNAMENTS.length];
       const color = burst.geometry.getAttribute('aColor');
       for (let i = 0; i < color.count; i++) color.setXYZ(i,...glow);
       color.needsUpdate = true;

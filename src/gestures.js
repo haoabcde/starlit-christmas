@@ -228,17 +228,59 @@ export class GestureController {
   }
 }
 
+async function unpackEmbedded(id) {
+  const encoded = document.getElementById(id).textContent;
+  const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(encoded) : Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function buildLandmarker() {
+  const embedded = Boolean(document.getElementById('gift-vision'));
+  const objectUrls = [];
+  const urlFor = (bytes,type) => {
+    const url = URL.createObjectURL(new Blob([bytes],{type}));
+    objectUrls.push(url);
+    return url;
+  };
+  try {
+    const entry = embedded
+      ? urlFor(await unpackEmbedded('gift-vision'),'text/javascript')
+      : '/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs';
+    const { FilesetResolver, HandLandmarker } = await import(entry);
+    let fileset;
+    let model;
+    if (embedded) {
+      const suffix = await FilesetResolver.isSimdSupported() ? '' : '-nosimd';
+      const [loader,binary,asset] = await Promise.all([
+        unpackEmbedded('gift-wasm-loader'+suffix),
+        unpackEmbedded('gift-wasm-binary'+suffix),
+        unpackEmbedded('gift-model'),
+      ]);
+      fileset = {
+        wasmLoaderPath:urlFor(loader,'text/javascript'),
+        wasmBinaryPath:urlFor(binary,'application/wasm'),
+      };
+      model = { modelAssetBuffer:asset };
+    } else {
+      fileset = await FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
+      model = { modelAssetPath:'/assets/hand_landmarker.task' };
+    }
+    return await HandLandmarker.createFromOptions(fileset,{
+      baseOptions:{...model,delegate:'CPU'},
+      runningMode:'VIDEO',
+      numHands:2,
+      minHandDetectionConfidence:.53,
+      minHandPresenceConfidence:.50,
+      minTrackingConfidence:.48,
+    });
+  } finally {
+    objectUrls.forEach(url=>URL.revokeObjectURL(url));
+  }
+}
+
 export async function createHandTracker() {
-  const { FilesetResolver, HandLandmarker } = await import('/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs');
-  const fileset = await FilesetResolver.forVisionTasks('/node_modules/@mediapipe/tasks-vision/wasm');
-  const landmarker = await HandLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: '/assets/hand_landmarker.task', delegate: 'CPU' },
-    runningMode: 'VIDEO',
-    numHands: 2,
-    minHandDetectionConfidence: .53,
-    minHandPresenceConfidence: .50,
-    minTrackingConfidence: .48,
-  });
+  const landmarker = await buildLandmarker();
 
   return {
     watch(video, receive, onError) {
