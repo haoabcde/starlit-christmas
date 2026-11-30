@@ -3,6 +3,7 @@ import { Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial } from '
 const fragmentShader = /* glsl */ `
 uniform float uTime;
 uniform float uAspect;
+uniform float uSpread;
 varying vec2 vUv;
 
 float hash(vec2 p) {
@@ -77,6 +78,7 @@ void main() {
   vec3 sky = mix(vec3(.018,.034,.071),vec3(.033,.064,.109),smoothstep(.13,.72,y));
   sky += aurora(p,time);
   sky += vec3(.56,.74,.91)*stars(p,time)*.66;
+  vec3 highSky = sky;
   sky += vec3(.035,.070,.105)*ribbon(y,.65,.091)*.45;
   sky = mountains(sky,x,y);
 
@@ -88,6 +90,13 @@ void main() {
   ice += vec3(.026,.044,.061)*noise(vec2(x*13.,y*251.))*.41;
   ice += vec3(.042,.077,.103)*ribbon(y,.694,.014)*.40;
   vec3 color = mix(sky,ice,smoothstep(.675,.690,y));
+  if (uSpread > .001) {
+    float cloudShape = noise(p*vec2(9.,12.)+vec2(time*.015,0.));
+    float trail = ribbon(y,.48-(x-.5)*.34+.035*sin(x*9.),.19);
+    vec3 cloud = mix(vec3(.06,.10,.24),vec3(.14,.074,.22),x);
+    vec3 space = highSky*vec3(.74,.76,.89) + cloud*trail*(.32+.52*cloudShape);
+    color = mix(color,space,uSpread);
+  }
   float vignette = 1.0-.32*pow(length((p-.50)*vec2(1.32,.94)),1.65);
   gl_FragColor = vec4(color*vignette + vec3((hash(gl_FragCoord.xy)-.5)*.005),1.);
 }
@@ -97,7 +106,7 @@ export function createEnvironment() {
   const scene = new Scene();
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 2);
   const material = new ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uAspect: { value: 1.78 } },
+    uniforms: { uTime: { value: 0 }, uAspect: { value: 1.78 }, uSpread: { value: 0 } },
     vertexShader: `
       varying vec2 vUv;
       void main() {

@@ -6,7 +6,10 @@ const TREE_HEIGHT = 7.40;
 const TREE_RADIUS = 3.42;
 const STAR_HEIGHT = 7.84;
 const INTRO_SECONDS = 6.1;
+const MAX_ZOOM = 1.48;
+const SPREAD_START = 1.23;
 const clamp = THREE.MathUtils.clamp;
+const smoothstep = THREE.MathUtils.smoothstep;
 
 export const ORNAMENTS = [
   { y: 4.87, angle: .83, color: '#f7c982', glow: [1, .69, .31], title: '林间的极光', asset: 'aurora' },
@@ -53,6 +56,10 @@ const pointVertex = /* glsl */ `
 uniform float uTime, uReveal, uPixel, uOpacity, uKind, uReflect;
 attribute float aSize, aSeed;
 attribute vec3 aColor;
+#ifdef STARFIELD
+  uniform float uSpread, uFieldAngle;
+  attribute vec3 aField;
+#endif
 varying vec3 vColor;
 varying float vAlpha, vSeed;
 
@@ -92,6 +99,33 @@ void main() {
   float distanceShade = 1.-.35*smoothstep(14.5,19.9,-mv.z);
   vAlpha = visibility * glitter * uOpacity * distanceShade;
   vSeed = aSeed;
+
+  #ifdef STARFIELD
+    if (uSpread > 0.) {
+      // Project the same tree particles onto fixed, depth-layered points across the sky.
+      float delay = .18 * aField.z;
+      float flow = smoothstep(delay,1.,uSpread);
+      float wave = sin(3.14159 * flow);
+      float drift = .014 + .033 * aField.z;
+      vec2 destination = aField.xy;
+      destination += drift * vec2(sin(uTime*.13+aSeed*14.),cos(uTime*.11+aSeed*17.));
+      destination.x += sin(uFieldAngle) * drift * 1.6;
+      destination.y += cos(uFieldAngle) * drift * .37;
+      vec2 arc = vec2(-aField.y, aField.x) * wave * (.14 + .15*aField.z);
+      gl_Position.xy = mix(gl_Position.xy,(destination+arc)*gl_Position.w,flow);
+
+      float bright = pow(aSeed,7.);
+      float flare = smoothstep(.996,.9999,aSeed);
+      float radius = .88 + bright*2.5 + flare*6.6;
+      vec3 starColor = mix(vec3(.40,.61,1.),vec3(.96,.97,1.),aField.z);
+      starColor = mix(starColor,vec3(1.,.82,.70),smoothstep(.72,.98,aField.z)*.54);
+      float power = .041 + .29*pow(aSeed,15.) + flare*.63;
+      gl_PointSize = mix(gl_PointSize,max(1.,radius*uPixel),flow) + .7*wave*(.72+bright);
+      vColor = mix(vColor,starColor,flow);
+      vAlpha = mix(vAlpha,power*(.66 + glitter*.45),flow) + .23*wave*pow(aSeed,4.);
+      vSeed = mix(aSeed,aSeed>.997 ? 1. : .5,flow);
+    }
+  #endif
 }
 `;
 
@@ -111,11 +145,13 @@ void main() {
 }
 `;
 
-function pointMaterial(pixelRatio, kind, opacity, reflection = 0) {
+function pointMaterial(pixelRatio, kind, opacity, reflection = 0, stars = false) {
   return new THREE.ShaderMaterial({
+    defines: stars ? { STARFIELD: 1 } : {},
     uniforms: {
       uTime: { value: 0 }, uReveal: { value: 0 }, uPixel: { value: pixelRatio },
       uOpacity: { value: opacity }, uKind: { value: kind }, uReflect: { value: reflection },
+      uSpread: { value: 0 }, uFieldAngle: { value: 0 },
     },
     vertexShader: pointVertex,
     fragmentShader: pointFragment,
@@ -123,6 +159,20 @@ function pointMaterial(pixelRatio, kind, opacity, reflection = 0) {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
+}
+
+function attachStarPositions(geometry) {
+  const count = geometry.getAttribute('position').count;
+  const positions = new Float32Array(count*3);
+  const rng = randomSource(7172026);
+  for (let i = 0; i < count; i++) {
+    const x = (rng()-.5)*2.26;
+    const y = rng() < .28
+      ? -.34*x+.10*Math.sin(x*3.7)+(rng()+rng()-1)*.50
+      : (rng()-.5)*2.26;
+    positions.set([x,y,rng()],i*3);
+  }
+  geometry.setAttribute('aField',new THREE.BufferAttribute(positions,3));
 }
 
 function pointGeometry(count, sample) {
@@ -194,27 +244,30 @@ function snowParticles() {
 
 function ribbonMesh(curve, radius, opacity, reflection = false) {
   const material = new THREE.ShaderMaterial({
-    uniforms: { uReveal: { value: 0 }, uTime: { value: 0 }, uOpacity: { value: opacity } },
+    uniforms: { uReveal: { value: 0 }, uTime: { value: 0 }, uOpacity: { value: opacity }, uSpread: { value: 0 } },
     vertexShader: `
       varying float vProgress, vDepth;
+      uniform float uSpread;
       void main() {
         vProgress = uv.x;
         vDepth = (modelMatrix * vec4(position,1.)).z;
         vec3 p = position;
+        p.xz *= 1. + uSpread*.42;
         ${reflection ? 'p.y = -.25*p.y - .05;' : ''}
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
       }
     `,
     fragmentShader: `
       varying float vProgress, vDepth;
-      uniform float uReveal, uTime, uOpacity;
+      uniform float uReveal, uTime, uOpacity, uSpread;
       void main() {
         float visible = 1.-smoothstep(uReveal-.006,uReveal+.002,vProgress);
         float tips = smoothstep(0.,.025,vProgress) * (1.-smoothstep(.975,1.002,vProgress));
         float sweep = .65+.35*pow(.5+.5*cos(vProgress*63.-uTime*1.14),3.);
         float nearSide = mix(.24,1.,smoothstep(-1.05,.65,vDepth));
         float spark = exp(-abs(vProgress-uReveal)*70.);
-        gl_FragColor = vec4(vec3(.71,.89,1.)+vec3(.31)*spark, uOpacity*visible*tips*sweep*nearSide);
+        float dissolving = 1.-smoothstep(.03,.58,uSpread);
+        gl_FragColor = vec4(vec3(.71,.89,1.)+vec3(.31)*spark, uOpacity*visible*tips*sweep*nearSide*dissolving);
       }
     `,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
@@ -238,19 +291,21 @@ function starMesh() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    vertexColors: true, side: THREE.DoubleSide, transparent: true,
+  }));
 }
 
 function flareMesh() {
   return new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 1 } },
     vertexShader: `
       varying vec2 vUv;
       void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }
     `,
     fragmentShader: `
       varying vec2 vUv;
-      uniform float uTime;
+      uniform float uTime, uOpacity;
       void main() {
         vec2 p = vUv-.5;
         float d = length(p);
@@ -264,7 +319,7 @@ function flareMesh() {
         }
         float glow = exp(-d*13.)*.25 + exp(-d*48.)*.96;
         float fade = 1.-smoothstep(.32,.50,max(abs(p.x),abs(p.y)));
-        gl_FragColor = vec4(vec3(.67,.85,1.),(glow+ray)*fade*(.76+.17*sin(uTime*2.02)));
+        gl_FragColor = vec4(vec3(.67,.85,1.),(glow+ray)*fade*uOpacity*(.76+.17*sin(uTime*2.02)));
       }
     `,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -314,8 +369,8 @@ export function createScene(container, onFrame) {
   const projection = new THREE.Vector3();
   const materials = [];
 
-  function addPoints(geometry, parent, kind, opacity, reflection = 0) {
-    const material = pointMaterial(pixelRatio, kind, opacity, reflection);
+  function addPoints(geometry, parent, kind, opacity, reflection = 0, stars = false) {
+    const material = pointMaterial(pixelRatio, kind, opacity, reflection, stars);
     const points = new THREE.Points(geometry, material);
     points.frustumCulled = false;
     parent.add(points);
@@ -324,8 +379,9 @@ export function createScene(container, onFrame) {
   }
 
   const treeGeometry = treeParticles();
-  addPoints(treeGeometry, tree, 0, .84);
-  addPoints(treeGeometry, tree, 0, .25, 1);
+  attachStarPositions(treeGeometry);
+  const foliage = addPoints(treeGeometry, tree, 0, .84, 0, true);
+  const reflection = addPoints(treeGeometry, tree, 0, .25, 1);
   const glimmer = pointGeometry(6600, (i,rng) => {
     const ring = (i % 8 + .65) / 8.8;
     const spread = (rng()+rng()+rng()-1.5)*.066;
@@ -336,9 +392,9 @@ export function createScene(container, onFrame) {
     return [Math.cos(azimuth)*width,.17+t*TREE_HEIGHT,Math.sin(azimuth)*width,
       3.0 + Math.pow(rng(),1.8)*7.6,light*.64,light*.85,light];
   });
-  addPoints(glimmer, tree, 0, .67);
-  addPoints(icyRings(), scene, 1, .94);
-  addPoints(snowParticles(), scene, 2, .67);
+  const highlights = addPoints(glimmer, tree, 0, .67);
+  const iceRings = addPoints(icyRings(), scene, 1, .94);
+  const snow = addPoints(snowParticles(), scene, 2, .67);
 
   const spiral = new SpiralCurve();
   const ribbons = [ribbonMesh(spiral,.0105,.66),ribbonMesh(spiral,.025,.20),ribbonMesh(spiral,.052,.042),ribbonMesh(spiral,.016,.044,true)];
@@ -377,6 +433,7 @@ export function createScene(container, onFrame) {
   let lastTime = start;
   let now = start;
   let intro = 0;
+  let spread = 0;
 
   function resize() {
     width = container.clientWidth;
@@ -395,7 +452,7 @@ export function createScene(container, onFrame) {
     return {
       x: (projection.x + 1) * width / 2,
       y: (1 - projection.y) * height / 2,
-      visible: intro > .985 && front && Math.abs(projection.x) < .98 && Math.abs(projection.y) < .95,
+      visible: intro > .985 && spread < .11 && front && Math.abs(projection.x) < .98 && Math.abs(projection.y) < .95,
     };
   }
 
@@ -415,6 +472,10 @@ export function createScene(container, onFrame) {
       renderedAngle = THREE.MathUtils.lerp(renderedAngle,angle,1-Math.exp(-dt*15));
     }
     renderedZoom = THREE.MathUtils.lerp(renderedZoom,zoom,1-Math.exp(-dt*zoomResponse));
+    const spreadTarget = smoothstep(renderedZoom,SPREAD_START,MAX_ZOOM-.008);
+    spread = reduced || Math.abs(spread-spreadTarget) < .001
+      ? spreadTarget
+      : THREE.MathUtils.lerp(spread,spreadTarget,1-Math.exp(-dt*8));
 
     const distance = 17.9 + Math.max(0,(1.12-aspect))*13.5;
     const heightTarget = aspect < .80 ? 3.45 : 3.68;
@@ -422,8 +483,9 @@ export function createScene(container, onFrame) {
     camera.lookAt(0,heightTarget,0);
     camera.updateMatrixWorld();
     tree.rotation.y = renderedAngle;
-    tree.scale.setScalar(renderedZoom);
-    tree.position.y = -3.4*(renderedZoom-1);
+    const treeScale = Math.min(renderedZoom,SPREAD_START+.035);
+    tree.scale.setScalar(treeScale);
+    tree.position.y = -3.4*(treeScale-1);
     tree.updateMatrixWorld(true);
 
     for (const mat of materials) {
@@ -433,8 +495,19 @@ export function createScene(container, onFrame) {
     for (const mesh of ribbons) {
       mesh.material.uniforms.uTime.value = time;
       mesh.material.uniforms.uReveal.value = growth;
+      mesh.material.uniforms.uSpread.value = spread;
+      mesh.visible = spread < .58;
     }
-    bells.visible = intro > .92;
+    foliage.material.uniforms.uSpread.value = spread;
+    foliage.material.uniforms.uFieldAngle.value = renderedAngle;
+    reflection.material.uniforms.uOpacity.value = .25*(1-smoothstep(spread,0,.52));
+    highlights.material.uniforms.uOpacity.value = .67*(1-smoothstep(spread,.08,.63));
+    iceRings.material.uniforms.uOpacity.value = .94*(1-spread);
+    snow.material.uniforms.uOpacity.value = .67*(1-spread);
+    reflection.visible = spread < .52;
+    highlights.visible = spread < .63;
+    iceRings.visible = snow.visible = spread < .995;
+    bells.visible = intro > .92 && spread < .22;
 
     const finish = clamp((intro-.82)/.18,0,1);
     star.position.copy(spiralAt(growth));
@@ -445,6 +518,10 @@ export function createScene(container, onFrame) {
     facets.rotation.y = Math.sin(time*.58)*.23;
     facets.rotation.z = Math.sin(time*.33)*.049;
     star.scale.setScalar(.58+.42*finish);
+    const starOpacity = 1-smoothstep(spread,.13,.65);
+    star.visible = starOpacity > 0;
+    facets.material.opacity = starOpacity;
+    flare.material.uniforms.uOpacity.value = starOpacity;
 
     const burstTime = (timestamp-burstStarted)/760;
     burst.visible = burstTime >= 0 && burstTime < 1;
@@ -453,10 +530,11 @@ export function createScene(container, onFrame) {
       burst.material.uniforms.uOpacity.value = (1-burstTime)*.88;
     }
     environment.material.uniforms.uTime.value = reduced ? 0 : time;
+    environment.material.uniforms.uSpread.value = spread;
     renderer.render(environment.scene, environment.camera);
     renderer.clearDepth();
     renderer.render(scene, camera);
-    onFrame(nodes.map((point, index) => project(index)), intro > .985);
+    onFrame(nodes.map((point, index) => project(index)), intro > .985, spread);
   }
 
   resize();
@@ -466,7 +544,7 @@ export function createScene(container, onFrame) {
   return {
     get zoom() { return zoom; },
     setZoom(value,fromHand = false) {
-      zoom = clamp(value,.76,1.48);
+      zoom = clamp(value,.76,MAX_ZOOM);
       zoomResponse = fromHand ? 34 : 12;
       introSkipped = true;
     },

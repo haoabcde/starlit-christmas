@@ -73,6 +73,8 @@ button:focus-visible { outline: 2px solid #b9eaff; outline-offset: 3px; }
   opacity: 0;
 }
 .experience.ready .greeting { opacity: 1; transition: opacity 1.35s ease; }
+.experience.ready.starfield .greeting { opacity: 0; transition-duration: .36s; }
+.experience.starfield .code-texture { opacity: .18; }
 .help {
   position: absolute;
   bottom: max(18px, env(safe-area-inset-bottom)); left: max(24px, env(safe-area-inset-left));

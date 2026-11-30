@@ -19,6 +19,7 @@ const replaceInput = byId('replacement-input');
 const replaceButton = byId('replace-photo');
 const message = byId('message');
 const defaultHelp = help.innerHTML;
+const cameraHelp = '张掌偏向一侧转树 <span>·</span> 回中停转 <span>·</span> 指尖瞄准 <span>·</span> 捏合开合 <span>·</span> 双手缩放';
 preview.style.setProperty('--steering-width', (steeringCenterWidth * 100) + '%');
 video.addEventListener('resize', () => {
   if (video.videoWidth && video.videoHeight) preview.style.setProperty('--camera-ratio', video.videoWidth / video.videoHeight);
@@ -27,6 +28,7 @@ let messageTimer;
 let activeIndex = null;
 let highlighted = null;
 let projected = [];
+let inStarfield = false;
 
 const photoAspects = [1200/1800, 1200/1680, 1200/800, 1200/1799, 1200/801, 1200/1799];
 const photos = ORNAMENTS.map((ornament,index) => ({
@@ -59,9 +61,24 @@ function highlight(index) {
   if (index !== null) buttons[index].classList.add('highlight');
 }
 
-function drawNodes(placements, ready) {
+function updateHelp() {
+  const cameraEnabled = cameraButton.getAttribute('aria-pressed') === 'true';
+  if (inStarfield) {
+    help.textContent = cameraEnabled ? '双手靠拢或向下滚动 · 回到圣诞树' : '向下滚动或按 − · 回到圣诞树';
+  } else {
+    help.innerHTML = cameraEnabled ? cameraHelp : defaultHelp;
+  }
+}
+
+function drawNodes(placements, ready, spread) {
   projected = placements;
   experience.classList.toggle('ready',ready);
+  const showStarfield = spread > .71;
+  if (inStarfield !== showStarfield) {
+    inStarfield = showStarfield;
+    experience.classList.toggle('starfield',inStarfield);
+    updateHelp();
+  }
   for (let index = 0; index < buttons.length; index++) {
     const node = placements[index];
     const button = buttons[index];
@@ -327,7 +344,7 @@ function stopCamera() {
   scene?.focus(dialog.open);
   cameraLabel.textContent = '开启摄像头';
   cameraButton.setAttribute('aria-pressed','false');
-  help.innerHTML = defaultHelp;
+  updateHelp();
 }
 
 async function startCamera() {
@@ -350,7 +367,7 @@ async function startCamera() {
     scene.focus(true);
     cameraLabel.textContent = '关闭摄像头';
     cameraButton.setAttribute('aria-pressed','true');
-    help.innerHTML = '张掌偏向一侧转树 <span>·</span> 回中停转 <span>·</span> 指尖瞄准 <span>·</span> 捏合开合 <span>·</span> 双手缩放';
+    updateHelp();
     tracking.textContent = gestureStatus.waiting;
     for (const track of stream.getVideoTracks()) {
       const currentStream = stream;
