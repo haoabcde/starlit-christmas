@@ -30,15 +30,13 @@ def shimmer(seed, time):
 def ripple(radius, time):
     return exp(-radius) * sin(radius - time)</pre>
     <header class="controls" aria-label="场景控制">
-      <button id="camera-toggle" type="button" aria-pressed="false"><span class="camera-icon" aria-hidden="true"></span><span id="camera-label">开启摄像头</span></button>
-      <button id="settings-toggle" type="button" data-author-only><span class="settings-icon" aria-hidden="true">⛭</span>设置</button>
+      <button id="settings-toggle" type="button"><span class="settings-icon" aria-hidden="true">⛭</span>设置</button>
       <button id="preview-exit" type="button" hidden>退出预览</button>
     </header>
     <div id="ornaments" role="group" aria-label="照片挂饰"></div>
     <div id="hand-cursor" aria-hidden="true" hidden></div>
     <div id="message" class="message" role="status" hidden></div>
     <div class="greeting" aria-hidden="true">Merry Christmas</div>
-    <footer class="help" id="help">拖动旋转 <span>·</span> 滚轮缩放 <span>·</span> 点击挂饰</footer>
     <aside id="camera-preview" class="camera-preview" aria-label="摄像头预览" hidden>
       <div class="camera-feed">
         <video id="camera-video" muted playsinline></video>
@@ -60,15 +58,19 @@ def ripple(radius, time):
         </figcaption>
       </figure>
     </dialog>
-    <dialog id="settings-dialog" class="photo-settings" aria-labelledby="settings-title" data-author-only>
+    <dialog id="settings-dialog" class="photo-settings" aria-labelledby="settings-title">
       <div class="settings-header">
         <div>
-          <h2 id="settings-title">照片挂饰</h2>
-          <p id="settings-summary"></p>
+          <h2 id="settings-title">设置</h2>
+          <p id="settings-summary" data-author-only></p>
         </div>
         <button id="settings-close" class="settings-icon-button" type="button" aria-label="关闭设置">×</button>
       </div>
-      <div class="settings-bar">
+      <div class="camera-setting">
+        <span>摄像头与手势</span>
+        <button id="camera-toggle" class="settings-button" type="button" aria-pressed="false"><span id="camera-label">开启摄像头</span></button>
+      </div>
+      <div class="settings-bar" data-author-only>
         <div class="node-stepper" role="group" aria-label="挂饰数量">
           <button id="remove-node" type="button" aria-label="移除末尾挂饰">−</button>
           <output id="node-count">6</output>
@@ -81,9 +83,9 @@ def ripple(radius, time):
         <input id="batch-input" type="file" accept="image/*" multiple hidden>
         <input id="node-input" type="file" accept="image/*" hidden>
       </div>
-      <div class="settings-list" id="settings-list" aria-label="挂饰列表"></div>
-      <p id="settings-status" class="settings-status" role="status" hidden></p>
-      <div class="settings-footer">
+      <div class="settings-list" id="settings-list" aria-label="挂饰列表" data-author-only></div>
+      <p id="settings-status" class="settings-status" role="status" hidden data-author-only></p>
+      <div class="settings-footer" data-author-only>
         <button id="gift-preview" class="settings-button" type="button">预览</button>
         <button id="gift-export" class="settings-button primary" type="button">导出离线 HTML</button>
       </div>

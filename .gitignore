@@ -4,3 +4,6 @@ node_modules/
 .env.*
 .playwright-cli/
 *.log
+
+# Local recordings and publishing materials
+/抖音视频/

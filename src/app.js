@@ -12,17 +12,13 @@ const video = byId('camera-video');
 const palmMarker = byId('steering-palm');
 const cursor = byId('hand-cursor');
 const tracking = byId('tracking-status');
-const help = byId('help');
+const settingsDialog = byId('settings-dialog');
 const dialog = byId('photo-dialog');
 const photo = byId('featured-photo');
 const replaceInput = byId('replacement-input');
 const replaceButton = byId('replace-photo');
 const previewExit = byId('preview-exit');
 const message = byId('message');
-const defaultHelp = help.innerHTML;
-const coarsePointer = matchMedia('(pointer: coarse)').matches;
-const touchHelp = '拖动旋转 <span>·</span> 双指缩放 <span>·</span> 点击挂饰';
-const cameraHelp = '张掌偏向一侧转树 <span>·</span> 回中停转 <span>·</span> 指尖瞄准 <span>·</span> 捏合开合 <span>·</span> 双手缩放';
 const giftConfig = byId('gift-config');
 const portable = Boolean(giftConfig);
 document.body.classList.toggle('gift-view',portable);
@@ -81,16 +77,6 @@ function highlight(index) {
   if (index !== null) buttons[index].classList.add('highlight');
 }
 
-function updateHelp() {
-  const cameraEnabled = cameraButton.getAttribute('aria-pressed') === 'true';
-  if (inStarfield) {
-    help.textContent = cameraEnabled ? '双手靠拢或向下滚动 · 回到圣诞树' :
-      coarsePointer ? '双指靠拢 · 回到圣诞树' : '向下滚动或按 − · 回到圣诞树';
-  } else {
-    help.innerHTML = cameraEnabled ? cameraHelp : coarsePointer ? touchHelp : defaultHelp;
-  }
-}
-
 function drawNodes(placements, ready, spread) {
   projected = placements;
   experience.classList.toggle('ready',ready);
@@ -98,7 +84,6 @@ function drawNodes(placements, ready, spread) {
   if (inStarfield !== showStarfield) {
     inStarfield = showStarfield;
     experience.classList.toggle('starfield',inStarfield);
-    updateHelp();
   }
   for (let index = 0; index < buttons.length; index++) {
     const node = placements[index];
@@ -118,7 +103,6 @@ function announce(text, duration = 3900) {
 let scene;
 try {
   scene = createScene(stage,drawNodes,photos.length);
-  updateHelp();
 } catch (error) {
   console.error(error);
   announce('当前浏览器无法开启 WebGL。请在 Chrome 中开启图形加速后重试。',0);
@@ -205,7 +189,6 @@ if (!portable) {
       scene?.freezeZoom();
     },
     onPreview() {
-      stopCamera();
       document.body.classList.add('previewing');
       previewExit.hidden = false;
       scene?.replayIntro();
@@ -225,6 +208,16 @@ if (!portable) {
       setTimeout(() => { replaceButton.textContent = '更换照片'; },3300);
     }
   });
+} else {
+  byId('settings-toggle').addEventListener('click',() => {
+    cursor.hidden = true;
+    highlight(null);
+    gesture.reset();
+    scene?.steer(0);
+    scene?.freezeZoom();
+    settingsDialog.showModal();
+  });
+  byId('settings-close').addEventListener('click',() => settingsDialog.close());
 }
 
 const pointers = new Map();
@@ -250,7 +243,7 @@ stage.addEventListener('pointermove',event => {
 });
 stage.addEventListener('lostpointercapture',event => pointers.delete(event.pointerId));
 experience.addEventListener('wheel',event => {
-  if (!scene || dialog.open || editor?.dialog.open) return;
+  if (!scene || dialog.open || settingsDialog.open) return;
   event.preventDefault();
   let distance = event.deltaY;
   if (event.deltaMode === 1) distance *= 16;
@@ -258,7 +251,7 @@ experience.addEventListener('wheel',event => {
   scene.setZoom(scene.zoom * Math.exp(-Math.max(-165,Math.min(165,distance))*.0019));
 },{ passive:false });
 window.addEventListener('keydown',event => {
-  if (!scene || dialog.open || editor?.dialog.open || event.ctrlKey || event.metaKey || event.altKey || event.target.closest?.('input')) return;
+  if (!scene || dialog.open || settingsDialog.open || event.ctrlKey || event.metaKey || event.altKey || event.target.closest?.('input')) return;
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault();
     scene.rotateBy(event.key === 'ArrowLeft' ? -.20 : .20);
@@ -332,7 +325,7 @@ function nearestNode(x,y,stickyIndex) {
 }
 
 function handFrame(landmarks,time,aspect) {
-  if (editor?.dialog.open) return;
+  if (settingsDialog.open) return;
   const observation = gesture.update(landmarks,time,aspect);
   const { mode } = observation;
   clearTimeout(cursorPauseTimer);
@@ -400,7 +393,6 @@ function stopCamera() {
   cameraLabel.textContent = '开启摄像头';
   cameraButton.setAttribute('aria-pressed','false');
   if (scene) cameraButton.disabled = false;
-  updateHelp();
 }
 
 async function startCamera() {
@@ -431,7 +423,6 @@ async function startCamera() {
     scene.focus(true);
     cameraLabel.textContent = '关闭摄像头';
     cameraButton.setAttribute('aria-pressed','true');
-    updateHelp();
     tracking.textContent = gestureStatus.waiting;
     for (const track of stream.getVideoTracks()) {
       const currentStream = stream;
@@ -463,3 +454,4 @@ async function startCamera() {
 
 cameraButton.addEventListener('click',() => stream ? stopCamera() : startCamera());
 window.addEventListener('pagehide',stopCamera);
+if (scene) void startCamera();

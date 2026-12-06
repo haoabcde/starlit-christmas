@@ -6,7 +6,7 @@ const tuning = {
   pinchHoldMs: 55,
   pinchReleaseMs: 70,
   targetMemoryMs: 260,
-  pinchTargetReach: .125,
+  pinchTargetReach: .20,
   turnDeadZone: .10,
   turnFullSpeedOffset: .235,
   turnMaxRadiansPerSecond: 2.10,
@@ -77,13 +77,14 @@ function handPose(points, aspect) {
   const palm = { x: 1 - (points[0].x + points[5].x + points[9].x + points[17].x)*.25,
     y: (points[0].y + points[5].y + points[9].y + points[17].y)*.25 };
   const pinch = distance(points[4],points[8],aspect) / palmSize;
-  return { palm, index: points[8], pointer: extended[0], spread: extended.filter(Boolean).length >= 3, pinch };
+  const midpoint = { x:(points[4].x + points[8].x)*.5, y:(points[4].y + points[8].y)*.5 };
+  return { palm, midpoint, pointer: extended[0], spread: extended.filter(Boolean).length >= 3, pinch };
 }
 
-function pointerPosition(index) {
+function pointerPosition(point) {
   const normalize = (coordinate, min, max) => clamp((coordinate-min)/(max-min),.015,.985);
   const { pointerMarginX, pointerTop, pointerBottom } = tuning;
-  return { x:normalize(1-index.x,pointerMarginX,1-pointerMarginX), y:normalize(index.y,pointerTop,pointerBottom) };
+  return { x:normalize(1-point.x,pointerMarginX,1-pointerMarginX), y:normalize(point.y,pointerTop,pointerBottom) };
 }
 
 export class GestureController {
@@ -164,7 +165,7 @@ export class GestureController {
     }
     this.lastTwoHandsTime = null;
     if (hands.length === 0) {
-      const displayedPointer = this.pinchTarget?.cursor ?? this.cursor;
+      const displayedPointer = this.cursor;
       if (displayedPointer && this.pausedPointer === null) {
         this.pausedPointer = { cursor:displayedPointer, until:time+tuning.pointerPauseMs };
       }
@@ -185,13 +186,13 @@ export class GestureController {
       this.pinchReleasedAt = null;
     }
     if (hand.pinch <= tuning.pinchOn || this.pinchStarted !== null) {
+      const { x,y } = pointerPosition(hand.midpoint);
+      this.cursor = { x:this.pointerX.next(x,time), y:this.pointerY.next(y,time) };
       if (this.pinchStarted === null) {
         this.pinchStarted = time;
-        this.pointerX.reset();
-        this.pointerY.reset();
         const target = this.target;
         if (target && time-target.time <= tuning.targetMemoryMs &&
-            distance(target.cursor,pointerPosition(hand.index),1) <= tuning.pinchTargetReach) {
+            distance(target.cursor,pointerPosition(hand.midpoint),1) <= tuning.pinchTargetReach) {
           this.pinchTarget = target;
         }
       }
@@ -199,7 +200,7 @@ export class GestureController {
       const hold = hand.pinch <= tuning.pinchFirm ? tuning.pinchFirmHoldMs : tuning.pinchHoldMs;
       const tap = this.pinchArmed && time-this.pinchStarted >= hold;
       if (tap) this.pinchArmed = false;
-      return { mode: 'pinch', cursor: this.pinchTarget?.cursor ?? this.cursor, tap, chosen: this.pinchTarget?.index ?? null };
+      return { mode: 'pinch', cursor: this.cursor, tap, chosen: this.pinchTarget?.index ?? null };
     }
 
     if (hand.spread) {
@@ -218,7 +219,7 @@ export class GestureController {
 
     this.turnReady = false;
     if (hand.pointer) {
-      const { x,y } = pointerPosition(hand.index);
+      const { x,y } = pointerPosition(hand.midpoint);
       this.cursor = { x:this.pointerX.next(x,time), y:this.pointerY.next(y,time) };
       return { mode: 'point', cursor: this.cursor };
     }
